@@ -1,59 +1,35 @@
-
-import pandas as pd
 import streamlit as st
 
+from app_model.country_record import CountryRecord
 from app_model.db import connect_database
-from app_model.records import add_record, delete_record, get_all_records, get_columns, update_record
+from app_model.records import get_all_records, get_columns, search_records
 from app_model.session import require_login
 
-st.set_page_config(page_title="Manage", layout="wide")
+st.set_page_config(page_title="Data", layout="wide")
 require_login()
 
-st.title("Manage the data")
+st.title("Data")
 conn = connect_database()
 
-df = get_all_records(conn)
-if df.empty:
+if get_all_records(conn).empty:
     st.info("The database is empty. Run `python load_data.py` in the terminal first.")
     st.stop()
 
-columns = get_columns(conn)
-is_number = {c: pd.api.types.is_numeric_dtype(df[c]) for c in columns}
-
-add_tab, edit_tab, delete_tab = st.tabs(["Add a row", "Edit a value", "Delete a row"])
-
-with add_tab:
-    with st.form("add_form"):
-        values = {}
-        for column in columns:
-            if is_number[column]:
-                values[column] = st.number_input(column, value=0.0)
-            else:
-                values[column] = st.text_input(column)
-        if st.form_submit_button("Add row"):
-            add_record(conn, values)
-            st.success("Row added.")
-
-with edit_tab:
-    row_id = st.number_input("row_id (shown on the Data page)", min_value=1, step=1, key="edit_id")
-    column = st.selectbox("Column to change", columns, key="edit_col")
-    if is_number[column]:
-        new_value = st.number_input("New value", value=0.0, key="edit_number")
-    else:
-        new_value = st.text_input("New value", key="edit_text")
-    if st.button("Save change"):
-        if update_record(conn, int(row_id), column, new_value):
-            st.success("Updated.")
-        else:
-            st.error("No row has that id.")
-
-with delete_tab:
-    delete_id = st.number_input("row_id of the row to delete", min_value=1, step=1, key="delete_id")
-    sure = st.checkbox("Yes, delete it for good")
-    if st.button("Delete row", disabled=not sure):
-        if delete_record(conn, int(delete_id)):
-            st.success("Deleted.")
-        else:
-            st.error("No row has that id.")
-
+column = st.selectbox("Search in column", get_columns(conn))
+text = st.text_input("Search text (leave blank to show everything)")
+results = search_records(conn, column, text)
 conn.close()
+
+if results.empty:
+    st.warning("No rows match your search.")
+    st.stop()
+
+st.dataframe(results, hide_index=True)
+
+st.subheader("Fatality rate for one country")
+row_id = st.selectbox("row_id", results["row_id"])
+row = results[results["row_id"] == row_id].iloc[0]
+
+record = CountryRecord(row["country"], row["continent"], row["cases"],
+                       row["deaths"], row["population"])
+st.metric(f"{record.country} ({record.continent})", f"{record.fatality_rate()}%")
